@@ -42,6 +42,7 @@ label{font-weight:600;font-size:.9rem}
 .qty button{width:30px;height:30px;border-radius:8px;border:1.5px solid var(--line);background:var(--card);cursor:pointer}
 .item{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
 .hide{display:none!important}
+.gh{margin:24px 0 10px;font-size:1.25rem;border-bottom:3px solid var(--mango);padding-bottom:4px}
 .strip{display:flex;gap:14px;overflow-x:auto;padding-bottom:8px;scroll-snap-type:x mandatory}
 .strip .p{min-width:160px;max-width:160px;scroll-snap-align:start}
 #feat{margin-bottom:22px}
@@ -82,6 +83,17 @@ const money = n => Number(n).toLocaleString("pt-PT", {minimumFractionDigits:2, m
 const isKg = u => /^kg$/i.test(String(u||"").trim());
 const qtyTxt = i => isKg(i.unit) ? `${String(i.qty).replace(".",",")} kg` : `${i.qty}×`;
 const r2 = n => Math.round(n*100)/100;
+const cg = p => p.category || "Outros";
+let categories = [], catsErr = "";
+async function loadCategories(){
+  const {data,error} = await db.from("categories").select("*").order("position").order("name");
+  catsErr = error ? error.message : ""; categories = error ? [] : (data || []);
+}
+function groupNames(){
+  const names = categories.map(c => c.name);
+  const extra = [...new Set(products.map(cg))].filter(n => !names.includes(n));
+  return [...names, ...extra];
+}
 async function prepImage(file){
   if(/hei[cf]/i.test(file.type) || /\.hei[cf]$/i.test(file.name)){
     try{ const out = await heic2any({blob:file, toType:"image/jpeg", quality:0.85}); file = new File([Array.isArray(out)?out[0]:out], "foto.jpg", {type:"image/jpeg"}); }
@@ -120,11 +132,7 @@ window.addEventListener("hashchange", route);
 
 /* ---------- LOJA ---------- */
 let q = "", cat = "";
-const DEFAULT_CATS = ["Bebidas","Alimentos","Carnes","Peixes","Frutas e legumes","Detergentes","Higiene","Outros"];
-function catList(){
-  const used = [...new Set(products.filter(p => p.active && p.category).map(p => p.category))];
-  return [...DEFAULT_CATS.filter(c => used.includes(c)), ...used.filter(c => !DEFAULT_CATS.includes(c)).sort()];
-}
+function catList(){ return groupNames().filter(n => products.some(p => p.active && cg(p) === n)); }
 function drawCats(){
   $("#cats").innerHTML = ["Todos",...catList()].map(c => `<button class="chip ${(c==="Todos" ? cat==="" : cat===c) ? "on" : ""}" data-c="${esc(c)}">${esc(c)}</button>`).join("");
   document.querySelectorAll("[data-c]").forEach(b => b.onclick = () => { cat = b.dataset.c==="Todos" ? "" : b.dataset.c; drawCats(); drawGrid(); });
@@ -132,7 +140,7 @@ function drawCats(){
 async function renderShop(){
   $("#wa").classList.remove("hide"); updBar();
   $("#cartBtn").classList.remove("hide");
-  $("#app").innerHTML = `<input id="q" type="search" placeholder="Procurar produto..." value="${esc(q)}" aria-label="Procurar produto"><div class="row" id="cats" style="justify-content:flex-start;margin-bottom:14px"></div><div id="feat"></div><div class="grid" id="grid"></div>
+  $("#app").innerHTML = `<input id="q" type="search" placeholder="Procurar produto..." value="${esc(q)}" aria-label="Procurar produto"><div class="row" id="cats" style="justify-content:flex-start;margin-bottom:14px"></div><div id="feat"></div><div id="grid"></div>
   <div class="panel" style="margin-top:20px;margin-bottom:70px"><h3 style="margin-top:0">Como funciona</h3>
   <p><strong>Entregas em pontos de recolha:</strong><br>Maputo Cidade: Baixa da Cidade<br>Matola: João Mateus<br>Boane: Esquadra</p>
   <p><strong>Pagamento:</strong> na entrega ou recolha. Não há pagamento online.</p>
@@ -140,7 +148,7 @@ async function renderShop(){
   <p><strong>Loja:</strong> Boane, Bairro Novo, Rua da Esquadra.</p>
   <a class="btn" style="text-decoration:none;display:inline-block" target="_blank" rel="noopener" href="https://maps.app.goo.gl/UXSa4HvSychfQ73J7?g_st=aw">Ver no mapa</a></div>`;
   $("#q").oninput = e => { q = e.target.value; drawGrid(); };
-  await loadProducts();
+  await Promise.all([loadProducts(), loadCategories()]);
   drawCats();
   drawGrid();
 }
@@ -157,10 +165,10 @@ function cardHTML(p){ return `
     </div>`;
 }
 function drawGrid(){
-  const list = products.filter(p => p.active && p.name.toLowerCase().includes(q.toLowerCase()) && (!cat || p.category===cat));
+  const list = products.filter(p => p.active && p.name.toLowerCase().includes(q.toLowerCase()) && (!cat || cg(p)===cat));
   const feat = products.filter(p => p.active && p.featured && p.stock > 0);
   $("#feat").innerHTML = (feat.length && !q && !cat) ? `<h2 style="margin:0 0 10px">⭐ Em destaque</h2><div class="strip">${feat.map(cardHTML).join("")}</div>` : "";
-  $("#grid").innerHTML = list.length ? list.map(cardHTML).join("") : `<p class="muted">Ainda não há produtos disponíveis.</p>`;
+  $("#grid").innerHTML = list.length ? groupNames().filter(n => list.some(p => cg(p)===n)).map(n => `<section><h2 class="gh">${esc(n)}</h2><div class="grid">${list.filter(p => cg(p)===n).map(cardHTML).join("")}</div></section>`).join("") : `<p class="muted">Ainda não há produtos disponíveis.</p>`;
   document.querySelectorAll("[data-add]").forEach(b => b.onclick = () => { { const p = products.find(x=>x.id===b.dataset.add); cart[b.dataset.add] = r2((cart[b.dataset.add]||0) + (isKg(p.unit) ? 0.5 : 1)); } updCart(); toast("Adicionado ao carrinho"); });
 }
 
@@ -233,14 +241,17 @@ async function renderAdmin(){
   <div style="flex:1;min-width:120px"><label>Unidade</label><input name="unit" value="un" maxlength="10" list="units"><datalist id="units"><option value="un"><option value="kg"><option value="litro"><option value="pacote"><option value="caixa"></datalist></div>
   <div style="flex:1;min-width:120px"><label>Stock</label><input name="stock" type="number" min="0" value="0"></div>
   <div style="flex:1;min-width:120px"><label>Preço antigo (promoção)</label><input name="old_price" type="number" step="0.01" min="0"></div>
-  <div style="flex:1;min-width:120px"><label>Categoria</label><input name="category" list="catlist" value="Alimentos" maxlength="30" placeholder="Ex.: Carnes"><datalist id="catlist"><option value="Bebidas"><option value="Alimentos"><option value="Carnes"><option value="Peixes"><option value="Frutas e legumes"><option value="Detergentes"><option value="Higiene"><option value="Outros"></datalist></div></div>
+  <div style="flex:1;min-width:120px"><label>Categoria</label><select name="category" id="catsel"></select></div></div>
   <label>Fotografia</label><input name="photo" type="file" accept="image/*,.heic,.heif">
   <label><input type="checkbox" name="active" checked style="width:auto;margin-right:6px">Visível na loja</label><br><label><input type="checkbox" name="featured" style="width:auto;margin-right:6px">Produto em destaque</label><br><br>
   <button class="btn" id="sv">Guardar produto</button> <button type="button" class="btn sec" id="cl">Limpar</button></form></div>
+  <div class="panel"><h3 style="margin-top:0">Categorias (grupos da loja)</h3>
+  <form id="cf" class="row" style="justify-content:flex-start;flex-wrap:nowrap"><input id="cname" placeholder="Nova categoria, ex.: Padaria" maxlength="30" style="margin:0" aria-label="Nova categoria"><button class="btn" style="white-space:nowrap">Adicionar</button></form>
+  <div id="clist" style="margin-top:8px"></div></div>
   <div class="panel"><h3 style="margin-top:0">Produtos</h3><div id="plist"></div></div>
   <div class="panel"><h3 style="margin-top:0">Encomendas</h3><div id="otabs" class="row" style="justify-content:flex-start;margin-bottom:10px"></div><div id="olist"></div></div>`;
   $("#lo").onclick = logout; $("#pf").onsubmit = saveProduct; $("#cl").onclick = clearForm;
-  await loadProducts(); drawPlist(); loadOrders();
+  await Promise.all([loadProducts(), loadCategories()]); fillCatSel(); $("#cf").onsubmit = addCat; drawCatPanel(); drawPlist(); loadOrders();
 }
 function loginView(){
   $("#app").innerHTML = `<div class="panel" style="max-width:380px;margin:30px auto"><h2 style="margin-top:0">Entrar</h2><form id="lf">
@@ -251,6 +262,48 @@ function loginView(){
     if(error) toast("Não foi possível entrar: "+error.message); else renderAdmin(); };
 }
 async function logout(){ await db.auth.signOut(); user=null; renderAdmin(); }
+function fillCatSel(cur){
+  const names = groupNames(); if(cur && !names.includes(cur)) names.push(cur);
+  $("#catsel").innerHTML = (names.length ? names : ["Outros"]).map(n => `<option ${n===cur?"selected":""}>${esc(n)}</option>`).join("");
+}
+async function reloadCats(){ await Promise.all([loadProducts(), loadCategories()]); fillCatSel(); drawCatPanel(); drawPlist(); }
+async function addCat(e){
+  e.preventDefault(); const name = $("#cname").value.trim(); if(!name) return;
+  if(categories.some(c => c.name.toLowerCase() === name.toLowerCase())) return toast("Essa categoria já existe.");
+  const pos = categories.reduce((m,c) => Math.max(m, c.position||0), 0) + 1;
+  const {error} = await db.from("categories").insert({name, position:pos});
+  if(error) return toast("Erro: "+error.message);
+  $("#cname").value = ""; toast("Categoria criada"); reloadCats();
+}
+function drawCatPanel(){
+  const box = $("#clist");
+  if(catsErr){ box.innerHTML = `<p class="muted">Falta preparar as categorias no Supabase (veja as instruções). Erro: ${esc(catsErr)}</p>`; return; }
+  const cnt = c => products.filter(p => cg(p) === c.name).length;
+  box.innerHTML = categories.length ? categories.map((c,i) => `<div class="item"><div><strong>${esc(c.name)}</strong> <span class="muted">· ${cnt(c)} produto(s)</span></div>
+    <div class="row" style="justify-content:flex-end"><button class="btn sec" data-cu="${c.id}" ${i===0?"disabled":""} aria-label="Subir">↑</button><button class="btn sec" data-cd="${c.id}" ${i===categories.length-1?"disabled":""} aria-label="Descer">↓</button><button class="btn sec" data-cr="${c.id}">Renomear</button><button class="btn red" data-cx="${c.id}">Apagar</button></div></div>`).join("") : `<p class="muted">Ainda não há categorias. Adicione a primeira acima.</p>`;
+  const move = async (id, d) => {
+    const arr = [...categories], i = arr.findIndex(c => c.id === id), j = i + d; if(j < 0 || j >= arr.length) return;
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+    const rs = await Promise.all(arr.map((c,k) => db.from("categories").update({position:k+1}).eq("id", c.id)));
+    const er = rs.find(r => r.error); if(er) toast("Erro: "+er.error.message); reloadCats();
+  };
+  box.querySelectorAll("[data-cu]").forEach(b => b.onclick = () => move(b.dataset.cu, -1));
+  box.querySelectorAll("[data-cd]").forEach(b => b.onclick = () => move(b.dataset.cd, 1));
+  box.querySelectorAll("[data-cr]").forEach(b => b.onclick = async () => {
+    const c = categories.find(x => x.id === b.dataset.cr), nn = (prompt("Novo nome da categoria:", c.name) || "").trim();
+    if(!nn || nn === c.name) return;
+    if(categories.some(x => x.id !== c.id && x.name.toLowerCase() === nn.toLowerCase())) return toast("Já existe uma categoria com esse nome.");
+    const r1 = await db.from("categories").update({name:nn}).eq("id", c.id); if(r1.error) return toast("Erro: "+r1.error.message);
+    const r2_ = await db.from("products").update({category:nn}).eq("category", c.name); if(r2_.error) toast("Erro nos produtos: "+r2_.error.message);
+    toast("Categoria renomeada"); reloadCats(); });
+  box.querySelectorAll("[data-cx]").forEach(b => b.onclick = async () => {
+    const c = categories.find(x => x.id === b.dataset.cx);
+    if(c.name === "Outros") return toast("A categoria Outros é a padrão e não pode ser apagada.");
+    if(!confirm(`Apagar a categoria "${c.name}"? Os produtos dela passam para "Outros".`)) return;
+    const r1 = await db.from("products").update({category:"Outros"}).eq("category", c.name); if(r1.error) return toast("Erro: "+r1.error.message);
+    const r3 = await db.from("categories").delete().eq("id", c.id); if(r3.error) return toast("Erro: "+r3.error.message);
+    toast("Categoria apagada"); reloadCats(); });
+}
 function clearForm(){ $("#pf").reset(); $("#pf").id.value=""; $("#ft").textContent="Novo produto"; }
 
 async function saveProduct(e){
@@ -273,7 +326,7 @@ async function saveProduct(e){
     const row = {name:f.name.value.trim(), description:f.description.value.trim()||null, price:parseFloat(f.price.value), unit:f.unit.value.trim()||"un", stock:parseInt(f.stock.value||0), active:f.active.checked, featured:f.featured.checked, category:f.category.value.trim()||"Outros", old_price:f.old_price.value ? parseFloat(f.old_price.value) : null, image_url, updated_at:new Date().toISOString()};
     const r = id ? await db.from("products").update(row).eq("id",id) : await db.from("products").insert(row);
     if(r.error) throw r.error;
-    toast("Produto guardado"); clearForm(); await loadProducts(); drawPlist();
+    toast("Produto guardado"); clearForm(); await loadProducts(); drawPlist(); drawCatPanel();
   }catch(err){ toast("Erro: "+err.message); }
   btn.disabled = false; btn.textContent = "Guardar produto";
 }
@@ -281,7 +334,7 @@ function drawPlist(){
   $("#plist").innerHTML = products.length ? products.map(p => `<div class="item"><div><strong>${esc(p.name)}</strong> ${p.active?"":'<span class="tag">Oculto</span>'}<br><span class="muted">${money(p.price)} · stock ${p.stock}</span></div>
   <div><button class="btn sec" data-e="${p.id}">Editar</button> <button class="btn red" data-d="${p.id}">Apagar</button></div></div>`).join("") : `<p class="muted">Ainda não adicionou produtos.</p>`;
   document.querySelectorAll("[data-e]").forEach(b => b.onclick = () => { const p = products.find(x=>x.id===b.dataset.e), f=$("#pf");
-    f.id.value=p.id; f.name.value=p.name; f.description.value=p.description||""; f.price.value=p.price; f.unit.value=p.unit||"un"; f.stock.value=p.stock; f.active.checked=p.active; f.featured.checked=!!p.featured; f.category.value=p.category||"Alimentos"; f.old_price.value=p.old_price||"";
+    f.id.value=p.id; f.name.value=p.name; f.description.value=p.description||""; f.price.value=p.price; f.unit.value=p.unit||"un"; f.stock.value=p.stock; f.active.checked=p.active; f.featured.checked=!!p.featured; fillCatSel(p.category); f.old_price.value=p.old_price||"";
     $("#ft").textContent="Editar produto (deixe a fotografia vazia para manter a atual)"; scrollTo({top:0,behavior:"smooth"}); });
   document.querySelectorAll("[data-d]").forEach(b => b.onclick = async () => { if(!confirm("Apagar este produto?")) return;
     const {error} = await db.from("products").delete().eq("id",b.dataset.d); if(error) return toast("Erro: "+error.message); await loadProducts(); drawPlist(); });
